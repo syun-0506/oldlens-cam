@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="icon" href="data:,">
+<title>Old Lens Cam</title>
+<style>
+  :root { --bg:#0b0b0c; --panel:#151517; --line:#2a2a2e; --ink:#f1efe9; --mute:#9a978f; --acc:#e8b04a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font-family: system-ui, -apple-system, "Noto Sans JP", "Hiragino Sans", sans-serif; overscroll-behavior:none; }
+  #app { position:fixed; inset:0; display:flex; flex-direction:column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #stage { position:relative; flex:1 1 auto; min-height:0; overflow:hidden; background:#000; touch-action:none; }
+  #gl { position:absolute; display:block; }
+  #reticle { position:absolute; width:56px; height:56px; margin:-28px 0 0 -28px; border:1.5px solid var(--acc);
+    border-radius:50%; pointer-events:none; opacity:.9; transition:left .12s, top .12s; display:none; }
+  #reticle::after { content:""; position:absolute; left:50%; top:50%; width:4px; height:4px; margin:-2px; background:var(--acc); border-radius:50%; }
+  #stat { position:absolute; left:8px; top:8px; right:120px; font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace;
+    color:#d8d5cc; text-shadow:0 0 3px #000, 0 0 3px #000; white-space:pre-wrap; pointer-events:none; }
+  #stat .err { color:#ff8a7a; }
+  #topbtns { position:absolute; right:8px; top:8px; display:flex; flex-direction:column; gap:6px; }
+  #topbtns button { font-size:12px; padding:7px 10px; min-width:84px; }
+  button { font:inherit; color:var(--ink); background:rgba(30,30,33,.82); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  button:active { background:#333; }
+  button.on { border-color:var(--acc); color:var(--acc); }
+  #panel { flex:0 0 auto; background:var(--panel); border-top:1px solid var(--line); }
+  #presets { display:flex; gap:8px; overflow-x:auto; padding:10px 12px 6px; scrollbar-width:none; }
+  #presets::-webkit-scrollbar { display:none; }
+  #presets button { flex:0 0 auto; font-size:13px; padding:8px 12px; border-radius:999px; white-space:nowrap; }
+  #sliders { padding:4px 14px 2px; max-height:34vh; overflow-y:auto; }
+  .row { display:grid; grid-template-columns: 7.2em 1fr 3.2em; align-items:center; gap:8px; padding:5px 0; font-size:13px; }
+  .row output { text-align:right; color:var(--mute); font-variant-numeric:tabular-nums; font-size:12px; }
+  input[type=range] { width:100%; accent-color:var(--acc); height:28px; }
+  .actions { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px; padding:8px 14px 12px; }
+  .actions > :first-child { justify-self:start; } .actions > :last-child { justify-self:end; }
+  #bShut { width:68px; height:68px; border-radius:50%; background:#f4f1ea; border:5px solid #55524c; padding:0; }
+  #bShut:active { background:#bbb; }
+  #bSave { background:var(--acc); color:#1a1405; border-color:var(--acc); font-weight:700; padding:14px 30px; font-size:16px; }
+  #start { position:absolute; inset:0; background:rgba(8,8,9,.96); display:flex; flex-direction:column; justify-content:center;
+    gap:14px; padding:28px 24px; z-index:5; }
+  #start h1 { font-size:22px; margin:0; letter-spacing:.02em; }
+  #start p { margin:0; color:var(--mute); font-size:13.5px; line-height:1.7; }
+  #start button { font-size:16px; padding:15px; }
+  #start .primary { background:var(--acc); color:#1a1405; border-color:var(--acc); font-weight:700; }
+  #busy { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:rgba(0,0,0,.72); border:1px solid var(--line);
+    border-radius:999px; padding:7px 14px; font-size:12.5px; display:none; white-space:nowrap; }
+  #vid { position:absolute; width:2px; height:2px; opacity:0; pointer-events:none; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <div id="reticle"></div>
+    <div id="stat"></div>
+    <div id="topbtns">
+      <button id="bView">表示:写真</button>
+      <button id="bQ">画質:標準</button>
+      <button id="bCam">カメラ切替</button>
+    </div>
+    <div id="busy"></div>
+    <video id="vid" playsinline muted></video>
+  </div>
+  <div id="panel">
+    <div id="presets"></div>
+    <div id="sliders" hidden></div>
+    <div class="actions" id="actLive">
+      <button id="bOpen">写真を開く</button>
+      <button id="bShut" aria-label="撮影"></button>
+      <button id="bAdj">調整</button>
+    </div>
+    <div class="actions" id="actFrozen" hidden>
+      <button id="bBack">戻る</button>
+      <button id="bSave">保存</button>
+      <button id="bAdj2">調整</button>
+    </div>
+  </div>
+  <div id="start">
+    <h1>Old Lens Cam</h1>
+    <p>カメラ映像から深度を推定し、深度ごとの点像（PSF）でオールドレンズのボケを GPU で描きます。</p>
+    <p>初回のみ深度モデル（約99MB）と実行エンジン（約29MB）をダウンロードします。Wi‑Fi 推奨。2回目以降は端末内のキャッシュを使います。画像は端末の外に送信しません。</p>
+    <button class="primary" id="bStart">カメラで開始</button>
+    <button id="bStartPhoto">写真を開いて試す</button>
+    <p id="startMsg"></p>
+  </div>
+  <input type="file" id="file" accept="image/*" hidden>
+</div>
+
+<script type="module">
+// ============================================================
+// Old Lens Cam  v0.1
+//   映像 → 単眼深度推定(Depth Anything V2 Small / ONNX Runtime Web)
+//        → 深度依存の点像(PSF)を散布的ギャザーで合成 (WebGL2)
+// ============================================================
+const VERSION = 'v0.1';
+const Q = new URLSearchParams(location.search);
+const ORT_VER = '1.31.1';
+const CFG = {
+  ortBases: Q.get('ort') ? [Q.get('ort')] : [
+    `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`,
+    `https://unpkg.com/onnxruntime-web@${ORT_VER}/dist/`,
+  ],
+  modelUrl: Q.get('model') || 'https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx',
+  ep: Q.get('ep') || 'auto',          // auto | webgpu | wasm
+  src: Q.get('src'),                  // テスト用: 画像URLを直接開く
+  noFloat: Q.get('nofloat') === '1',  // テスト用: 8bit経路を強制
+  liveSide: +(Q.get('live') || 252),  // ライブ時の深度入力 短辺px (14の倍数に丸め)
+  shotSide: +(Q.get('shot') || 518),  // 撮影後の深度入力 短辺px
+  maxSide: +(Q.get('max') || 3200),   // 読み込み画像の長辺上限
+  saveTaps: +(Q.get('taps') || 128),   // 保存時: 1パスのタップ数
+  savePasses: +(Q.get('passes') || 4), // 保存時: 積算パス数
+  accMax: 24,                          // 静止プレビューの積算上限
+};
+const QUALITY = [
+  { name: '軽',   long: 768,  taps: 32 },
+  { name: '標準', long: 1024, taps: 48 },
+  { name: '高',   long: 1440, taps: 80 },
+];
+
+const $ = (id) => document.getElementById(id);
+const cv = $('gl'), video = $('vid'), stage = $('stage');
+
+// ---------------- state ----------------
+const S = {
+  mode: 'idle',            // idle | live | frozen
+  gen: 0,
+  srcW: 0, srcH: 0,
+  quality: 1,
+  view: 0,                 // 0 写真 / 1 深度 / 2 ボケ径
+  focusUV: [0.5, 0.5],     // 画面上のピント位置 (v は上から)
+  focusT: 0.5, focusD: 0.5,
+  depth: null,             // {data(0..1), w, h}
+  lo: null, hi: null,
+  dirty: true, frameNo: 0, acc: 0,
+  cams: [], camIdx: -1, stream: null,
+  ep: '-', depthMs: 0, fps: 0, err: '', note: '',
+  P: {},
+};
+
+// ---------------- parameters / presets ----------------
+// 注: 各プリセットの数値は「その系統のレンズで知られる収差の傾向」を手で置いたもので、実レンズの実測値ではない。
+const SLIDERS = [
+  ['blur',  'ボケ量',     0, 2,    0.01],
+  ['cat',   'ぐるぐる',   0, 1.3,  0.01],   // 口径食(レモン形)→ 渦巻きボケ
+  ['sa',    '球面収差',  -1, 1,    0.01],   // + 後ボケが輪郭強調(バブル) / - 後ボケが芯あり(ソフト)
+  ['loca',  '色にじみ',   0, 0.06, 0.001],  // 軸上色収差
+  ['glow',  '滲み',       0, 1,    0.01],   // 球面収差ハロ
+  ['vig',   '周辺減光',   0, 2.5,  0.01],
+  ['grain', '粒状',       0, 0.15, 0.005],
+];
+const BASE = { blur: 0.8, cat: 0, sa: 0, loca: 0, latca: 0, fc: 0, vig: 0.2, glow: 0, flare: 0, hi: 6,
+               contrast: 1.0, tint: [1, 1, 1], grain: 0, blades: 0, bladeAmt: 0 };
+const PRESETS = [
+  ['ぐるぐる',   { blur: 0.85, cat: 1.0, sa: 0.25, loca: 0.012, latca: 0.0015, fc: 0.08, vig: 1.0, glow: 0.15, flare: 0.06, hi: 8, contrast: 0.95, tint: [1.03, 1.0, 0.94], grain: 0.03 }],
+  ['バブル',     { blur: 0.9, cat: 0.35, sa: 0.9, loca: 0.008, latca: 0.001, vig: 0.6, glow: 0.10, flare: 0.05, hi: 10, contrast: 0.97, tint: [1.02, 1.0, 0.96], grain: 0.02 }],
+  ['ソフト',     { blur: 0.7, cat: 0.2, sa: -0.6, loca: 0.006, vig: 0.5, glow: 0.7, flare: 0.12, hi: 8, contrast: 0.9, tint: [1.02, 1.0, 0.97], grain: 0.02 }],
+  ['大口径開放', { blur: 1.3, cat: 0.7, sa: -0.25, loca: 0.03, latca: 0.002, fc: 0.05, vig: 1.4, glow: 0.3, flare: 0.08, hi: 9, contrast: 0.96, tint: [1.0, 1.0, 1.0], grain: 0.02 }],
+  ['絞り6枚',    { blur: 0.6, cat: 0.25, sa: 0.15, loca: 0.004, vig: 0.4, glow: 0.05, flare: 0.03, hi: 9, blades: 6, bladeAmt: 1, grain: 0.015 }],
+  ['素通し',     { blur: 0.8 }],
+];
+function applyPreset(i) {
+  S.P = { ...BASE, ...PRESETS[i][1] };
+  S.preset = i;
+  [...$('presets').children].forEach((b, k) => b.classList.toggle('on', k === i));
+  for (const [key, , , , step] of SLIDERS) { const el = $('s_' + key); if (el) { el.value = S.P[key]; el.nextElementSibling.value = (+S.P[key]).toFixed(step < 0.01 ? 3 : 2); } }
+  S.dirty = true;
+}
+function buildUI() {
+  PRESETS.forEach(([name], i) => {
+    const b = document.createElement('button'); b.textContent = name; b.onclick = () => applyPreset(i); $('presets').appendChild(b);
+  });
+  for (const [key, label, min, max, step] of SLIDERS) {
+    const row = document.createElement('label'); row.className = 'row';
+    row.innerHTML = `<span>${label}</span><input type="range" id="s_${key}" min="${min}" max="${max}" step="${step}"><output></output>`;
+    $('sliders').appendChild(row);
+    const el = row.querySelector('input');
+    el.oninput = () => { S.P[key] = +el.value; el.nextElementSibling.value = (+el.value).toFixed(step < 0.01 ? 3 : 2); S.dirty = true; };
+  }
+  applyPreset(0);
+}
+
+// ---------------- status ----------------
+function setBusy(t) { const b = $('busy'); b.textContent = t || ''; b.style.display = t ? 'block' : 'none'; }
+function fail(where, e) { console.error(where, e); S.err = `${where}: ${e && e.message ? e.message : e}`; drawStat(); }
+function drawStat() {
+  const rw = cv.width, rh = cv.height;
+  const lines = [
+    `${VERSION}  ${S.mode}  src ${S.srcW}x${S.srcH}  描画 ${rw}x${rh}`,
+    `深度: ${S.ep}  ${S.depth ? S.depth.w + 'x' + S.depth.h : '未'}  ${S.depthMs ? S.depthMs.toFixed(0) + 'ms' : ''}   ${S.mode === 'live' ? S.fps.toFixed(0) + 'fps' : ''}`,
+  ];
+  if (S.note) lines.push(S.note);
+  $('stat').innerHTML = lines.map(esc).join('\n') + (S.err ? `\n<span class="err">${esc(S.err)}</span>` : '');
+}
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+// ============================================================
+// WebGL2
+// ============================================================
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+let FLOAT_OK = false, progPre, progBokeh, progOut, texSrc, texDepth, texA, fboA, aW = 0, aH = 0, texAcc, fboAcc, texOut, fboOut;
+
+const VS = `#version 300 es
+out vec2 vUV;
+void main(){ vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); vUV = p; gl_Position = vec4(p*2.0-1.0, 0.0, 1.0); }`;
+
+// 共通: sRGB近似(γ2)の線形化 + ハイライト伸長(飽和した光源を玉ボケとして立たせる)
+const GLSL_LIN = `
+uniform float uHi;
+vec3 lin(vec3 c){ c *= c; float m = max(c.r, max(c.g, c.b)); float k = smoothstep(0.5, 1.0, m); return c * (1.0 + uHi*k*k*k); }`;
+
+// --- 1) プリパス: 色(倍率色収差つき) + 深度(色エッジに沿わせて拡大) を1枚にまとめる ---
+const FS_PRE = (linear) => `#version 300 es
+precision highp float; precision highp sampler2D;
+${linear ? '#define PRE_LINEAR' : ''}
+uniform sampler2D uSrc; uniform sampler2D uDepth;
+uniform vec2 uDepthSize; uniform float uHasDepth, uLatCA, uEdge;
+${GLSL_LIN}
+in vec2 vUV; out vec4 o;
+void main(){
+  vec2 c = vUV - 0.5;
+  vec3 c0 = texture(uSrc, vUV).rgb;
+  vec3 col = c0;
+  if (uLatCA > 0.0) {
+    col.g = texture(uSrc, 0.5 + c*(1.0 - uLatCA)).g;
+    col.b = texture(uSrc, 0.5 + c*(1.0 - 2.0*uLatCA)).b;
+  }
+  float d = 0.5;
+  if (uHasDepth > 0.5) {
+    // 深度は映像より粗いので、色の似た近傍の深度を優先して拾う(輪郭を色エッジに沿わせる)
+    vec2 t = 0.8 / uDepthSize; float ws = 0.0, ds = 0.0, dmin = 1e9, dmax = -1e9;
+    for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+      vec2 off = vec2(float(i), float(j)) * t;
+      vec3 dc = texture(uSrc, vUV + off).rgb - c0;
+      vec2 duv = vUV + off; duv.y = 1.0 - duv.y;          // 深度テクスチャは上が v=0
+      float w = exp(-dot(dc, dc) * uEdge - 0.18*float(i*i + j*j)) + 1e-4;
+      float dn = texture(uDepth, duv).r;
+      ws += w; ds += w * dn; dmin = min(dmin, dn); dmax = max(dmax, dn);
+    }
+    d = ds / ws;
+    // 強い段差では、なだらかな傾斜(拡大ボケ)を手前/奥のどちらかに寄せて段差に戻す。
+    // 中間の深度のまま残ると、被写体の縁が中途半端にボケて光の縁取り(ハロ)になる
+    float span = dmax - dmin;
+    float snap = mix(dmin, dmax, smoothstep(0.25, 0.75, (d - dmin) / max(span, 1e-5)));
+    d = mix(d, snap, smoothstep(0.08, 0.25, span));
+  }
+#ifdef PRE_LINEAR
+  o = vec4(lin(col), d);
+#else
+  o = vec4(col, d);
+#endif
+}`;
+
+// --- 2) ボケ合成: 各タップの「自分のボケ径の点像が中心画素に届くか」で重み付け(scatter-as-gather) ---
+const FS_BOKEH = (linear) => `#version 300 es
+precision highp float; precision highp sampler2D;
+${linear ? '#define PRE_LINEAR' : ''}
+uniform sampler2D uTex; uniform vec2 uRes;
+uniform float uFocus, uBlurK, uMaxR, uCat, uSA, uLoCA, uFC, uVig, uGlow, uFlare, uContrast, uSeed, uBlades, uBladeAmt, uHasDepth, uDZ;
+uniform vec3 uTint; uniform int uTaps, uView;
+${GLSL_LIN}
+in vec2 vUV; out vec4 o;
+const float PI = 3.14159265;
+#ifdef PRE_LINEAR
+#define DEC(c) (c)
+#else
+#define DEC(c) lin(c)
+#endif
+float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+// ピント面からのずれ(正規化逆深度)。±uDZ の範囲は合焦として扱う(推定深度の細かな揺れでピントが痩せないように)
+vec3 dfc(vec3 x){ return sign(x) * max(abs(x) - uDZ, 0.0); }
+float dfc1(float x){ return max(abs(x) - uDZ, 0.0); }
+
+// 1タップ分の重み(RGB別)。sc: 符号付きボケ径[px](+前ボケ / -後ボケ)
+vec3 tapW(vec2 off, float r, float poly, vec3 sc, vec2 pc, float tapArea, float lim){
+  vec3 ac = min(clamp(abs(sc), 0.5, uMaxR), lim);
+  vec3 sg = sign(sc);
+  vec3 rr = ac * poly;
+  vec3 w = clamp(rr - r + 0.5, 0.0, 1.0);                       // 絞り形状(円 or 多角形)
+  if (uCat > 0.001) {                                           // 口径食: ずれた第2の円との共通部分 → レモン形
+    w.r *= clamp(ac.r - length(off + pc*sg.r*ac.r) + 0.5, 0.0, 1.0);
+    w.g *= clamp(ac.g - length(off + pc*sg.g*ac.g) + 0.5, 0.0, 1.0);
+    w.b *= clamp(ac.b - length(off + pc*sg.b*ac.b) + 0.5, 0.0, 1.0);
+  }
+  if (abs(uSA) > 0.001) {                                       // 球面収差: 点像内の明るさ分布(縁が明るい / 芯が明るい)
+    vec3 rn = vec3(r) / rr; vec3 r2 = rn*rn;
+    vec3 k = -uSA * sg;
+    vec3 ring = 0.45 + 2.2*r2*r2*r2;
+    vec3 q = max(1.0 - 0.8*r2, 0.0); vec3 soft = 2.4*q*q;
+    w *= mix(vec3(1.0), ring, clamp(k, 0.0, 1.0)) * mix(vec3(1.0), soft, clamp(-k, 0.0, 1.0));
+  }
+  return w * min(vec3(1.0), tapArea / (PI*ac*ac));              // 点像の面積で明るさを割る(エネルギー保存)
+}
+
+void main(){
+  vec4 c0 = texture(uTex, vUV);
+  if (uView == 1) { o = vec4(vec3(c0.a), 1.0); return; }
+  float asp = uRes.x / uRes.y;
+  vec2 p = (vUV - 0.5) * vec2(asp, 1.0) / (0.5*length(vec2(asp, 1.0)));   // 像高ベクトル(四隅で長さ1)
+  float fr2 = dot(p, p);
+  float focus = uFocus + uFC*fr2;                                         // 像面湾曲
+  vec3 ch = vec3(-1.0, 0.0, 1.0) * uLoCA;                                 // 軸上色収差: 色ごとにピント面がずれる
+  vec3 sc0 = dfc(c0.a - focus - ch) * uBlurK * uHasDepth;
+  if (uView == 2) { o = vec4(max(sc0.g, 0.0)/uMaxR, 0.15, max(-sc0.g, 0.0)/uMaxR, 1.0); return; }
+
+  // 近傍の最大ボケ径からサンプル円の半径を決める(ボケの小さい所にタップを無駄撒きしない)
+  float lod = max(log2(uMaxR*0.5), 0.0);
+  float rp = max(abs(sc0.r), max(abs(sc0.g), abs(sc0.b)));
+  float caPx = abs(uLoCA*uBlurK);
+  rp = max(rp, dfc1(textureLod(uTex, vUV, lod).a - focus)*uBlurK + caPx);
+  for (int i = 0; i < 8; i++) {
+    float a = float(i)*0.785398;
+    float dn = textureLod(uTex, vUV + vec2(cos(a), sin(a))*uMaxR*0.6/uRes, lod).a;
+    rp = max(rp, dfc1(dn - focus)*uBlurK + caPx);
+  }
+  rp = clamp(rp*1.3*uHasDepth + 1.0, 1.5, uMaxR);
+
+  float nT = float(uTaps);
+  float tapArea = PI*rp*rp/nT;
+  float rot = hash(gl_FragCoord.xy + uSeed) * 6.2831853;
+  float rj = hash(gl_FragCoord.yx*1.37 + uSeed + 11.0);
+  vec2 pc = p * uCat;
+  float seg = 6.2831853 / max(uBlades, 3.0);
+  float lim0 = max(abs(sc0.g)*2.0, 0.5);
+
+  // タップ間隔より小さい光源を取りこぼさないよう、間隔に見合ったミップで読む(合焦部は lod 0 のまま)
+  float lodT = clamp(0.5*log2(tapArea) - 1.0, 0.0, 3.0);
+  vec3 w0 = tapW(vec2(0.0), 0.0, 1.0, sc0, pc, tapArea, uMaxR);       // 中心 = 0番目の区画
+  float lodC = min(lodT, log2(max(abs(sc0.g), 1.0)));                 // 中心も自分のボケ径に見合ったミップで読む
+  vec3 acc = DEC(textureLod(uTex, vUV, lodC).rgb) * w0, wa = w0;
+  for (int i = 1; i < uTaps; i++) {
+    float r = sqrt((float(i) + rj)/nT) * rp;
+    float th = float(i)*2.3999632 + rot;
+    vec2 off = vec2(cos(th), sin(th)) * r;
+    vec4 s = textureLod(uTex, vUV + off/uRes, lodT);
+    vec3 sc = dfc(s.a - focus - ch) * uBlurK * uHasDepth;
+    // 自分より奥の画素のボケは、手前の(ピントの合った)自分の上には被らない
+    float lim = mix(uMaxR, lim0, smoothstep(0.0, 0.03, c0.a - s.a));
+    float poly = 1.0;
+    if (uBladeAmt > 0.0) { float a = mod(th + 0.3, seg) - seg*0.5; poly = mix(1.0, cos(seg*0.5)/cos(a), uBladeAmt); }
+    vec3 w = tapW(off, r, poly, sc, pc, tapArea, lim);
+    acc += DEC(s.rgb) * w; wa += w;
+  }
+  vec3 col = acc / max(wa, vec3(1e-5));
+
+  if (uGlow > 0.0) {                                                      // ハロ: 芯 + 広い裾
+    vec3 g = (DEC(textureLod(uTex, vUV, 2.5).rgb) + DEC(textureLod(uTex, vUV, 4.5).rgb) + DEC(textureLod(uTex, vUV, 6.5).rgb)) / 3.0;
+    col = mix(col, g, uGlow*0.6);
+  }
+  if (uFlare > 0.0) col += uFlare * DEC(textureLod(uTex, vec2(0.5), 20.0).rgb);   // ベーリンググレア
+  float vg = 1.0 / (1.0 + uVig*0.6*fr2); col *= vg*vg;                            // 周辺減光
+  col = mix(col, 0.8 + 0.2*tanh((col - 0.8)/0.2), step(0.8, col));                // 白飛びの肩
+  vec3 g = sqrt(clamp(col, 0.0, 1.0));
+  g = (g - 0.5)*uContrast + 0.5;
+  g *= uTint;
+  o = vec4(g, 1.0);
+}`;
+
+// --- 3) 表示: 積算結果を出力し、粒状を乗せる ---
+const FS_OUT = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uTex; uniform float uGrain, uSeed;
+in vec2 vUV; out vec4 o;
+float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+void main(){
+  vec3 g = texture(uTex, vUV).rgb;
+  float n = hash(gl_FragCoord.xy + uSeed*17.0) + hash(gl_FragCoord.yx + uSeed*5.0 + 3.0) - 1.0;
+  o = vec4(g + n*uGrain, 1.0);
+}`;
+
+function compile(type, src) {
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(sh));
+  return sh;
+}
+function program(fs) {
+  const p = gl.createProgram(); gl.attachShader(p, compile(gl.VERTEX_SHADER, VS)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
+  return { p, u };
+}
+function mkTex(filterMin, filterMag) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filterMin); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filterMag);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function initGL() {
+  if (!gl) throw new Error('WebGL2 が使えません');
+  const ext = !CFG.noFloat && (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+  texSrc = mkTex(gl.LINEAR, gl.LINEAR);
+  texDepth = mkTex(gl.LINEAR, gl.LINEAR);
+  texA = mkTex(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
+  fboA = gl.createFramebuffer();
+  texAcc = mkTex(gl.NEAREST, gl.NEAREST);
+  fboAcc = gl.createFramebuffer();
+  FLOAT_OK = false;
+  if (ext) {   // RGBA16F に描けるか実際に確かめる
+    gl.bindTexture(gl.TEXTURE_2D, texA); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fboA); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texA, 0);
+    FLOAT_OK = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  progPre = program(FS_PRE(FLOAT_OK)); progBokeh = program(FS_BOKEH(FLOAT_OK)); progOut = program(FS_OUT);
+  gl.bindVertexArray(gl.createVertexArray());
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail('GPU', 'WebGLコンテキストが失われました。ページを再読み込みしてください'); });
+}
+function ensureA(w, h) {
+  if (w === aW && h === aH) return;
+  aW = w; aH = h;
+  gl.bindTexture(gl.TEXTURE_2D, texA);
+  if (FLOAT_OK) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboA); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texA, 0);
+  gl.bindTexture(gl.TEXTURE_2D, texAcc);
+  if (FLOAT_OK) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboAcc); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texAcc, 0);
+}
+function uploadSrc(el, w, h) {
+  S.srcW = w; S.srcH = h;
+  gl.bindTexture(gl.TEXTURE_2D, texSrc);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+}
+function uploadDepth(d) {
+  gl.bindTexture(gl.TEXTURE_2D, texDepth);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, d.w, d.h, 0, gl.RED, gl.FLOAT, d.data);
+}
+
+// 1) プリパス: 入力(映像・深度)が変わったときだけ
+function prepass(w, h) {
+  const P = S.P, hasD = S.depth ? 1 : 0, u = progPre.u;
+  ensureA(w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboA); gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
+  gl.useProgram(progPre.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texSrc);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texDepth);
+  gl.uniform1i(u.uSrc, 0); gl.uniform1i(u.uDepth, 1);
+  gl.uniform2f(u.uDepthSize, S.depth ? S.depth.w : 1, S.depth ? S.depth.h : 1);
+  gl.uniform1f(u.uHasDepth, hasD); gl.uniform1f(u.uLatCA, P.latca); gl.uniform1f(u.uEdge, 60.0); gl.uniform1f(u.uHi, P.hi);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texA); gl.generateMipmap(gl.TEXTURE_2D);
+}
+// 2) ボケ合成を積算バッファへ。pass 回目は 1/(pass+1) で混ぜる = これまでの平均(回すほどノイズが減る)
+//    strips: 分割描画数(大きな保存時にGPUを長時間占有しない)
+function bokehPass(w, h, taps, pass, strips = 1) {
+  const P = S.P, u = progBokeh.u, maxR = 0.032 * Math.max(w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboAcc); gl.viewport(0, 0, w, h);
+  gl.useProgram(progBokeh.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texA);
+  gl.uniform1i(u.uTex, 0); gl.uniform2f(u.uRes, w, h);
+  gl.uniform1f(u.uFocus, S.focusD); gl.uniform1f(u.uBlurK, P.blur * 2.2 * maxR); gl.uniform1f(u.uMaxR, maxR); gl.uniform1f(u.uDZ, 0.04);
+  gl.uniform1f(u.uCat, P.cat); gl.uniform1f(u.uSA, P.sa); gl.uniform1f(u.uLoCA, P.loca); gl.uniform1f(u.uFC, P.fc);
+  gl.uniform1f(u.uVig, P.vig); gl.uniform1f(u.uGlow, P.glow); gl.uniform1f(u.uFlare, P.flare); gl.uniform1f(u.uHi, P.hi);
+  gl.uniform1f(u.uContrast, P.contrast); gl.uniform3fv(u.uTint, P.tint);
+  gl.uniform1f(u.uSeed, pass * 7.31 + (S.mode === 'live' ? (S.frameNo % 16) * 3.17 : 1.0));
+  gl.uniform1f(u.uBlades, P.blades); gl.uniform1f(u.uBladeAmt, P.bladeAmt);
+  gl.uniform1f(u.uHasDepth, S.depth ? 1 : 0); gl.uniform1i(u.uTaps, taps); gl.uniform1i(u.uView, S.view);
+  if (pass > 0) { gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, 1 / (pass + 1)); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); }
+  else gl.disable(gl.BLEND);
+  if (strips <= 1) gl.drawArrays(gl.TRIANGLES, 0, 3);
+  else {
+    gl.enable(gl.SCISSOR_TEST);
+    for (let i = 0; i < strips; i++) {
+      const y0 = Math.floor(h * i / strips), y1 = Math.floor(h * (i + 1) / strips);
+      gl.scissor(0, y0, w, y1 - y0); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.finish();
+    }
+    gl.disable(gl.SCISSOR_TEST);
+  }
+  gl.disable(gl.BLEND);
+}
+// 3) 積算バッファ → 画面(fbo=null) または保存用FBO
+function present(fbo, w, h) {
+  const u = progOut.u;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, w, h); gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
+  gl.useProgram(progOut.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texAcc);
+  gl.uniform1i(u.uTex, 0); gl.uniform1f(u.uGrain, S.view === 0 ? S.P.grain : 0); gl.uniform1f(u.uSeed, S.mode === 'live' ? S.frameNo % 16 : 1.0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+function previewSize() {
+  const q = QUALITY[S.quality], L = Math.max(S.srcW, S.srcH) || 1;
+  const k = Math.min(1, q.long / L);
+  return [Math.max(2, Math.round(S.srcW * k)), Math.max(2, Math.round(S.srcH * k))];
+}
+function layout() {
+  if (!S.srcW) return;
+  const [w, h] = previewSize();
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const sw = stage.clientWidth, sh = stage.clientHeight, k = Math.min(sw / w, sh / h);
+  const dw = Math.round(w * k), dh = Math.round(h * k);
+  Object.assign(cv.style, { width: dw + 'px', height: dh + 'px', left: Math.round((sw - dw) / 2) + 'px', top: Math.round((sh - dh) / 2) + 'px' });
+  placeReticle(); S.dirty = true;
+}
+function placeReticle() {
+  const r = $('reticle'), c = cv.getBoundingClientRect(), s = stage.getBoundingClientRect();
+  r.style.left = (c.left - s.left + S.focusUV[0] * c.width) + 'px';
+  r.style.top = (c.top - s.top + S.focusUV[1] * c.height) + 'px';
+  r.style.display = S.mode === 'idle' ? 'none' : 'block';
+}
+
+// ============================================================
+// 深度推定 (ONNX Runtime Web: WebGPU → だめなら WASM)
+// ============================================================
+// 推論は Web Worker 内で行う(メインスレッド=カメラ表示とUIを止めないため)
+let worker = null, sess = false, lock = Promise.resolve(), rpcId = 0;
+const pending = new Map();
+const withLock = (fn) => { const p = lock.then(fn, fn); lock = p.catch(() => {}); return p; };
+
+const WORKER_SRC = `
+let ort = null, sess = null;
+const post = (m, t) => self.postMessage(m, t || []);
+async function init(m) {
+  ort = await import(m.base + 'ort.webgpu.bundle.min.mjs');
+  ort.env.wasm.wasmPaths = m.base; ort.env.wasm.numThreads = 1; ort.env.logLevel = 'error';
+  const bytes = new Uint8Array(m.bytes);
+  let lastErr = null;
+  for (const ep of m.eps) {
+    try {
+      post({ type: 'busy', text: '深度モデル初期化中 (' + ep + ')…' });
+      const s = await ort.InferenceSession.create(bytes, { executionProviders: [ep], graphOptimizationLevel: 'all' });
+      // 試運転: 出力が有限値で、かつ一様でないことを確かめる(GPUによっては黙って壊れた値を返すため)
+      // 入力サイズ可変のモデルなら 126px で、固定(518px)のモデルなら 518px で通る
+      let out = null, square = false, firstErr = null;
+      for (const sz of [126, 518]) {
+        try {
+          const n = sz * sz, f = new Float32Array(3 * n);
+          for (let i = 0; i < f.length; i++) f[i] = Math.sin(i * 0.37) * 0.8 + (i % sz) / sz;
+          out = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', f, [1, 3, sz, sz]) });
+          square = sz === 518; break;
+        } catch (e) { firstErr = firstErr || e; }
+      }
+      if (!out) throw firstErr;
+      const d = out[s.outputNames[0]].data; let mn = Infinity, mx = -Infinity, bad = 0;
+      for (let i = 0; i < d.length; i++) { const v = d[i]; if (!Number.isFinite(v)) bad++; else { if (v < mn) mn = v; if (v > mx) mx = v; } }
+      if (bad || !(mx > mn)) throw new Error('試運転の出力が不正 (非有限 ' + bad + ', 範囲 ' + mn + '..' + mx + ')');
+      sess = s; post({ type: 'ready', ep, square }); return;
+    } catch (e) { lastErr = e; post({ type: 'note', text: ep + ' 不可: ' + String(e && e.message || e).slice(0, 140) }); }
+  }
+  throw lastErr || new Error('深度モデルを初期化できません');
+}
+let oc = null, octx = null;
+async function run(m) {
+  const w = m.w, h = m.h;
+  if (!oc || oc.width !== w || oc.height !== h) { oc = new OffscreenCanvas(w, h); octx = oc.getContext('2d', { willReadFrequently: true }); }
+  octx.drawImage(m.bitmap, 0, 0, w, h); m.bitmap.close();
+  const px = octx.getImageData(0, 0, w, h).data, n = w * h, f = new Float32Array(3 * n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    f[i] = (px[j] / 255 - 0.485) / 0.229; f[n + i] = (px[j + 1] / 255 - 0.456) / 0.224; f[2 * n + i] = (px[j + 2] / 255 - 0.406) / 0.225;
+  }
+  const out = await sess.run({ [sess.inputNames[0]]: new ort.Tensor('float32', f, [1, 3, h, w]) });
+  const o = out[sess.outputNames[0]], dm = o.dims, data = new Float32Array(o.data);
+  post({ type: 'depth', id: m.id, data, w: dm[dm.length - 1], h: dm[dm.length - 2] }, [data.buffer]);
+}
+self.onmessage = async (e) => {
+  const m = e.data;
+  try { if (m.type === 'init') await init(m); else if (m.type === 'run') await run(m); }
+  catch (err) { post({ type: 'error', id: m.id, init: m.type === 'init', message: String(err && err.message || err) }); }
+};
+`;
+
+async function pickOrtBase() {
+  for (const b of CFG.ortBases) {
+    try { const r = await fetch(b + 'ort-wasm-simd-threaded.asyncify.wasm', { method: 'HEAD' }); if (r.ok) return b; S.note = `配信元NG(${r.status}): ${b}`; }
+    catch (e) { S.note = `配信元NG: ${b}`; }
+  }
+  throw new Error('実行エンジン(onnxruntime-web)を取得できる配信元がありません');
+}
+async function fetchModel(url) {
+  let cache = null;
+  try { cache = await caches.open('oldlens-model-v1'); const hit = await cache.match(url); if (hit) { setBusy('深度モデル: キャッシュから読込中…'); return new Uint8Array(await hit.arrayBuffer()); } } catch (e) { /* キャッシュ不可でも続行 */ }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('深度モデル取得失敗 HTTP ' + res.status);
+  const total = +res.headers.get('content-length') || 0, reader = res.body.getReader(), chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    chunks.push(value); got += value.length;
+    setBusy(`深度モデルDL中… ${(got / 1e6).toFixed(0)}${total ? ' / ' + (total / 1e6).toFixed(0) : ''} MB`);
+  }
+  const buf = new Uint8Array(got); let o = 0; for (const c of chunks) { buf.set(c, o); o += c.length; }
+  try { if (cache) await cache.put(url, new Response(buf.slice().buffer, { headers: { 'content-type': 'application/octet-stream' } })); } catch (e) { S.note = 'モデルをキャッシュできませんでした(次回も再DL)'; }
+  return buf;
+}
+async function initDepth() {
+  if (sess || initDepth.started) return; initDepth.started = true;
+  try {
+    setBusy('実行エンジン読込中…');
+    const base = new URL(await pickOrtBase(), location.href).href;
+    const bytes = await fetchModel(new URL(CFG.modelUrl, location.href).href);
+    const eps = CFG.ep === 'auto' ? (navigator.gpu ? ['webgpu', 'wasm'] : ['wasm']) : [CFG.ep];
+    worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
+    await new Promise((resolve, reject) => {
+      worker.onerror = (e) => reject(new Error('worker: ' + (e.message || '起動失敗')));
+      worker.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === 'busy') setBusy(m.text);
+        else if (m.type === 'note') { S.note = m.text; drawStat(); }
+        else if (m.type === 'ready') { S.ep = m.ep; S.square = m.square; if (m.square) S.note = '入力サイズ固定のモデル: 518x518 で実行'; resolve(); }
+        else if (m.type === 'error' && m.init) reject(new Error(m.message));
+        else if (m.type === 'depth' || m.type === 'error') {
+          const p = pending.get(m.id); if (!p) return; pending.delete(m.id);
+          if (m.type === 'depth') p.resolve({ data: m.data, w: m.w, h: m.h }); else p.reject(new Error(m.message));
+        }
+      };
+      worker.postMessage({ type: 'init', base, bytes: bytes.buffer, eps }, [bytes.buffer]);
+    });
+    worker.onerror = (e) => fail('worker', e.message || e);
+    sess = true; setBusy('');
+    if (S.mode === 'frozen') refreshFrozenDepth(S.gen);
+  } catch (e) { setBusy(''); fail('深度', e); }
+}
+// source(映像 or キャンバス)をモデル入力サイズ(14の倍数)に縮めて Worker へ渡す
+async function estimateDepth(source, sw, sh, side) {
+  const k = side / Math.min(sw, sh);
+  let w = Math.max(14, Math.round(sw * k / 14) * 14), h = Math.max(14, Math.round(sh * k / 14) * 14);
+  if (S.square) w = h = 518;   // 固定サイズのモデル: 縦横比は崩れるが、深度はUVで引き伸ばして使うので位置は合う
+  const bitmap = await createImageBitmap(source, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' });
+  const id = ++rpcId;
+  return new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); worker.postMessage({ type: 'run', id, bitmap, w, h }, [bitmap]); });
+}
+// 相対逆深度(大=近い)を 0..1 に正規化。ライブ中はレンジを時間方向に均してチラつきを抑える
+function applyDepth(raw, smooth) {
+  const d = raw.data, n = d.length, step = Math.max(1, Math.floor(n / 16000)), smp = [];
+  for (let i = 0; i < n; i += step) smp.push(d[i]);
+  smp.sort((a, b) => a - b);
+  let lo = smp[Math.floor(smp.length * 0.01)], hi = smp[Math.floor(smp.length * 0.99)];
+  if (!(hi > lo)) hi = lo + 1e-6;
+  if (smooth && S.lo !== null) { lo = S.lo + (lo - S.lo) * 0.25; hi = S.hi + (hi - S.hi) * 0.25; }
+  S.lo = lo; S.hi = hi;
+  const nd = new Float32Array(n), inv = 1 / (hi - lo);
+  for (let i = 0; i < n; i++) { const v = (d[i] - lo) * inv; nd[i] = v < 0 ? 0 : v > 1 ? 1 : v; }
+  S.depth = { data: nd, w: raw.w, h: raw.h };
+  uploadDepth(S.depth); updateFocusTarget(); S.dirty = true;
+}
+function updateFocusTarget() {
+  const D = S.depth; if (!D) return;
+  const cx = Math.round(S.focusUV[0] * (D.w - 1)), cy = Math.round(S.focusUV[1] * (D.h - 1)), v = [];
+  for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++)
+    if (x >= 0 && y >= 0 && x < D.w && y < D.h) v.push(D.data[y * D.w + x]);
+  v.sort((a, b) => a - b); S.focusT = v[v.length >> 1]; S.dirty = true;
+}
+async function depthLoop() {
+  for (;;) {
+    if (S.mode === 'live' && sess && video.readyState >= 2 && video.videoWidth) {
+      const gen = S.gen, t0 = performance.now();
+      try {
+        const raw = await withLock(() => estimateDepth(video, video.videoWidth, video.videoHeight, CFG.liveSide));
+        if (gen === S.gen && S.mode === 'live') { applyDepth(raw, true); S.depthMs = performance.now() - t0; }
+      } catch (e) { fail('深度(ライブ)', e); await sleep(1500); }
+      await sleep(0);
+    } else await sleep(120);
+  }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ============================================================
+// カメラ / 撮影 / 保存
+// ============================================================
+const frozenCv = document.createElement('canvas'), fctx = frozenCv.getContext('2d');
+
+async function startCamera(deviceId) {
+  if (S.stream) S.stream.getTracks().forEach((t) => t.stop());
+  const sel = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } };
+  S.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { ...sel, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  video.srcObject = S.stream; await video.play();
+  S.cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  const cur = S.stream.getVideoTracks()[0].getSettings().deviceId;
+  S.camIdx = S.cams.findIndex((c) => c.deviceId === cur);
+  const lbl = S.cams[S.camIdx] && S.cams[S.camIdx].label; S.note = lbl ? `cam: ${lbl}` : '';
+}
+function goLive() {
+  S.gen++; S.mode = 'live'; S.lo = S.hi = null; S.depth = null;
+  $('actLive').hidden = false; $('actFrozen').hidden = true; $('bCam').hidden = false;
+  placeReticle();
+}
+function showFrozenUI() { $('actLive').hidden = true; $('actFrozen').hidden = false; $('bCam').hidden = true; }
+
+async function refreshFrozenDepth(gen) {
+  if (!sess) return;
+  setBusy('深度を高精細で計算中…');
+  try {
+    const t0 = performance.now();
+    const raw = await withLock(() => estimateDepth(frozenCv, frozenCv.width, frozenCv.height, CFG.shotSide));
+    if (gen === S.gen) { applyDepth(raw, false); S.depthMs = performance.now() - t0; S.focusD = S.focusT; }
+  } catch (e) { fail('深度(静止)', e); }
+  if (gen === S.gen) setBusy('');
+}
+// 現在の映像フレームを固定する(ピント・レンズは固定後も変えられる)
+function shoot() {
+  if (S.mode !== 'live' || !video.videoWidth) return;
+  const gen = ++S.gen; S.mode = 'frozen';
+  frozenCv.width = video.videoWidth; frozenCv.height = video.videoHeight; fctx.drawImage(video, 0, 0);
+  uploadSrc(frozenCv, frozenCv.width, frozenCv.height);
+  showFrozenUI(); layout(); refreshFrozenDepth(gen);
+}
+async function openImage(blob) {
+  const bmp = await createImageBitmap(blob);
+  const cap = Math.min(CFG.maxSide, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+  const k = Math.min(1, cap / Math.max(bmp.width, bmp.height));
+  const gen = ++S.gen; S.mode = 'frozen'; S.depth = null; S.lo = S.hi = null;
+  frozenCv.width = Math.round(bmp.width * k); frozenCv.height = Math.round(bmp.height * k);
+  fctx.drawImage(bmp, 0, 0, frozenCv.width, frozenCv.height); bmp.close && bmp.close();
+  uploadSrc(frozenCv, frozenCv.width, frozenCv.height);
+  showFrozenUI(); layout();
+  if (sess) refreshFrozenDepth(gen); else initDepth();
+}
+// 元解像度・多タップで描き直して JPEG にする
+async function renderFull() {
+  const w = S.srcW, h = S.srcH;
+  if (!texOut) { texOut = mkTex(gl.LINEAR, gl.LINEAR); fboOut = gl.createFramebuffer(); }
+  gl.bindTexture(gl.TEXTURE_2D, texOut); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboOut); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texOut, 0);
+  const view = S.view, strips = Math.max(1, Math.ceil(w * h / 400000)); S.view = 0;
+  prepass(w, h);
+  for (let i = 0; i < CFG.savePasses; i++) bokehPass(w, h, CFG.saveTaps, i, strips);
+  present(fboOut, w, h);
+  S.view = view;
+  const px = new Uint8Array(w * h * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboOut); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const oc = document.createElement('canvas'); oc.width = w; oc.height = h;
+  const octx = oc.getContext('2d'), img = octx.createImageData(w, h), row = w * 4;
+  for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * row, (h - y) * row), y * row);   // 上下反転
+  octx.putImageData(img, 0, 0);
+  S.dirty = true;
+  return oc;
+}
+async function save() {
+  if (S.mode !== 'frozen') return;
+  setBusy('書き出し中…'); await sleep(30);
+  try {
+    const t0 = performance.now(), oc = await renderFull();
+    const blob = await new Promise((r) => oc.toBlob(r, 'image/jpeg', 0.95));
+    const d = new Date(), z = (n) => String(n).padStart(2, '0');
+    const name = `oldlens_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.jpg`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 15000);
+    S.note = `保存: ${name} (${oc.width}x${oc.height}, ${(performance.now() - t0).toFixed(0)}ms)`;
+  } catch (e) { fail('保存', e); }
+  setBusy('');
+}
+
+// ============================================================
+// メインループ / 入力
+// ============================================================
+let lastT = 0, fpsN = 0, fpsT = 0;
+function frame(t) {
+  requestAnimationFrame(frame);
+  if (S.mode === 'idle') return;
+  if (S.mode === 'live') {
+    if (video.readyState < 2 || !video.videoWidth) return;
+    const w = video.videoWidth, h = video.videoHeight, changed = w !== S.srcW || h !== S.srcH;
+    uploadSrc(video, w, h); if (changed) layout();
+    S.dirty = true;
+  }
+  const df = S.focusT - S.focusD;
+  if (Math.abs(df) > 0.0005) { S.focusD += df * 0.25; S.dirty = true; }
+  if (S.srcW) {
+    const w = cv.width, h = cv.height, taps = QUALITY[S.quality].taps;
+    if (S.dirty) { S.dirty = false; S.acc = 0; S.frameNo++; prepass(w, h); }
+    // ライブ: 毎フレーム1パス / 静止: 同じ絵を積算して滑らかにしていく
+    if (S.acc < (S.mode === 'live' ? 1 : CFG.accMax)) { bokehPass(w, h, taps, S.acc); S.acc++; present(null, w, h); }
+  }
+  fpsN++; if (t - fpsT > 500) { S.fps = fpsN * 1000 / (t - fpsT); fpsN = 0; fpsT = t; drawStat(); }
+}
+function bind() {
+  cv.addEventListener('pointerup', (e) => {
+    const r = cv.getBoundingClientRect();
+    S.focusUV = [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+    placeReticle(); updateFocusTarget(); S.dirty = true;
+  });
+  $('bShut').onclick = shoot;
+  $('bBack').onclick = async () => {
+    if (!S.stream) { try { await startCamera(); } catch (e) { fail('カメラ', e); return; } }
+    goLive();
+  };
+  $('bSave').onclick = save;
+  const adj = () => { const s = $('sliders'); s.hidden = !s.hidden; $('bAdj').classList.toggle('on', !s.hidden); $('bAdj2').classList.toggle('on', !s.hidden); requestAnimationFrame(layout); };
+  $('bAdj').onclick = adj; $('bAdj2').onclick = adj;
+  $('bView').onclick = () => { S.view = (S.view + 1) % 3; $('bView').textContent = '表示:' + ['写真', '深度', 'ボケ径'][S.view]; S.dirty = true; };
+  $('bQ').onclick = () => { S.quality = (S.quality + 1) % QUALITY.length; $('bQ').textContent = '画質:' + QUALITY[S.quality].name; layout(); };
+  $('bCam').onclick = async () => {
+    if (S.cams.length < 2) return;
+    const next = (S.camIdx + 1) % S.cams.length;
+    try { await startCamera(S.cams[next].deviceId); S.camIdx = next; S.note = `cam ${next + 1}/${S.cams.length}: ${S.cams[next].label}`; } catch (e) { fail('カメラ切替', e); }
+  };
+  const pick = () => $('file').click();
+  $('bOpen').onclick = pick;
+  $('file').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    $('start').hidden = true;
+    try { await openImage(f); } catch (err) { fail('画像', err); }
+  };
+  $('bStart').onclick = async () => {
+    $('startMsg').textContent = 'カメラを起動しています…';
+    try { await startCamera(); } catch (e) { $('startMsg').textContent = 'カメラを開けませんでした: ' + (e.message || e) + '（サイトのカメラ権限を確認してください）'; return; }
+    $('start').hidden = true; goLive(); initDepth();
+    try { if (navigator.wakeLock) await navigator.wakeLock.request('screen'); } catch (e) { /* 任意機能 */ }
+  };
+  $('bStartPhoto').onclick = pick;
+  addEventListener('resize', layout);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) S.dirty = true; });
+}
+
+// ---------------- boot ----------------
+try {
+  initGL(); buildUI(); bind();
+  requestAnimationFrame(frame); depthLoop();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) $('startMsg').textContent = 'このページは https で開く必要があります（カメラAPIが無効です）。';
+  if (CFG.src) {   // テスト用
+    $('start').hidden = true;
+    fetch(CFG.src).then((r) => r.blob()).then(openImage).catch((e) => fail('src', e));
+  }
+} catch (e) { $('startMsg').textContent = '初期化エラー: ' + (e.message || e); console.error(e); }
+
+// テスト用フック(合成画像と任意の深度を直接流し込む)
+function loadSynthetic(canvas, depthArr, dw, dh) {
+  S.gen++; S.mode = 'frozen'; S.lo = S.hi = null;
+  frozenCv.width = canvas.width; frozenCv.height = canvas.height; fctx.drawImage(canvas, 0, 0);
+  uploadSrc(frozenCv, frozenCv.width, frozenCv.height); $('start').hidden = true; showFrozenUI(); layout();
+  applyDepth({ data: depthArr, w: dw, h: dh }, false); S.focusD = S.focusT;
+}
+window.__app = { S, CFG, renderFull, initDepth, applyPreset, shoot, layout, loadSynthetic, get floatOK() { return FLOAT_OK; } };
+</script>
+</body>
+</html>
