@@ -96,7 +96,7 @@
 //   映像 → 単眼深度推定(Depth Anything V2 Small / ONNX Runtime Web)
 //        → 深度依存の点像(PSF)を散布的ギャザーで合成 (WebGL2)
 // ============================================================
-const VERSION = 'v0.2';
+const VERSION = 'v0.3';
 const Q = new URLSearchParams(location.search);
 const ORT_VER = '1.31.1';
 const CFG = {
@@ -144,22 +144,28 @@ const S = {
 // ---------------- parameters / presets ----------------
 // 注: 各プリセットの数値は「その系統のレンズで知られる収差の傾向」を手で置いたもので、実レンズの実測値ではない。
 const SLIDERS = [
-  ['blur',  'ボケ量',     0, 2,    0.01],
-  ['cat',   'ぐるぐる',   0, 1.3,  0.01],   // 口径食(レモン形)→ 渦巻きボケ
-  ['sa',    '球面収差',  -1, 1,    0.01],   // + 後ボケが輪郭強調(バブル) / - 後ボケが芯あり(ソフト)
-  ['loca',  '色にじみ',   0, 0.06, 0.001],  // 軸上色収差
-  ['glow',  '滲み',       0, 1,    0.01],   // 球面収差ハロ
-  ['vig',   '周辺減光',   0, 2.5,  0.01],
-  ['grain', '粒状',       0, 0.15, 0.005],
+  ['blur',  'ボケ量',       0, 2,    0.01],
+  ['cat',   'ぐるぐる',     0, 1.3,  0.01],   // 口径食(レモン形)
+  ['ast',   '周辺の流れ',   0, 1.5,  0.01],   // 非点収差・像面湾曲: 周辺が中心を回る向きに流れる
+  ['sa',    '球面収差',    -1, 1,    0.01],   // + 後ボケが輪郭強調(バブル) / - 後ボケが芯あり(ソフト)
+  ['loca',  '色にじみ',     0, 0.06, 0.001],  // 軸上色収差
+  ['soft',  '甘さ',         0, 1,    0.01],   // ピント面のベール
+  ['hal',   'ハレーション', 0, 1.5,  0.01],   // 強い光の赤橙のにじみ
+  ['vig',   '周辺減光',     0, 2.5,  0.01],
+  ['grain', '粒状',         0, 0.15, 0.005],
 ];
-const BASE = { blur: 0.8, cat: 0, sa: 0, loca: 0, latca: 0, fc: 0, vig: 0.2, glow: 0, flare: 0, hi: 6,
-               contrast: 1.0, tint: [1, 1, 1], grain: 0, blades: 0, bladeAmt: 0 };
+const BASE = { blur: 0.8, cat: 0, ast: 0, sa: 0, loca: 0, latca: 0, fc: 0, vig: 0.2, glow: 0, soft: 0, hal: 0, flare: 0, hi: 6,
+               contrast: 1.0, sat: 1.0, split: 0, fade: 0, tint: [1, 1, 1], grain: 0, blades: 0, bladeAmt: 0 };
+// 注: 数値はすべて見た目で決めた仮の値で、実レンズの実測ではない
 const PRESETS = [
-  ['ぐるぐる',   { blur: 0.85, cat: 1.0, sa: 0.25, loca: 0.012, latca: 0.0015, fc: 0.08, vig: 1.0, glow: 0.08, flare: 0.02, hi: 8, contrast: 1.0, tint: [1.02, 1.0, 0.97], grain: 0.012 }],
-  ['バブル',     { blur: 0.9, cat: 0.35, sa: 0.9, loca: 0.008, latca: 0.001, vig: 0.6, glow: 0.05, flare: 0.015, hi: 10, contrast: 1.0, tint: [1.01, 1.0, 0.98], grain: 0.01 }],
-  ['ソフト',     { blur: 0.7, cat: 0.2, sa: -0.6, loca: 0.006, vig: 0.5, glow: 0.5, flare: 0.05, hi: 8, contrast: 0.95, tint: [1.02, 1.0, 0.98], grain: 0.01 }],
-  ['大口径開放', { blur: 1.3, cat: 0.7, sa: -0.25, loca: 0.03, latca: 0.002, fc: 0.05, vig: 1.4, glow: 0.15, flare: 0.03, hi: 9, contrast: 1.0, tint: [1.0, 1.0, 1.0], grain: 0.01 }],
-  ['絞り6枚',    { blur: 0.6, cat: 0.25, sa: 0.15, loca: 0.004, vig: 0.4, glow: 0.03, flare: 0.01, hi: 9, blades: 6, bladeAmt: 1, grain: 0.008 }],
+  // 暗部が締まり、光が溶けて回る。色は暗部が青緑・明部が琥珀
+  ['計算機自然', { blur: 1.0, cat: 1.0, ast: 0.85, sa: 0.3, loca: 0.02, latca: 0.002, fc: 0.12, vig: 1.6, glow: 0.25, soft: 0.35, hal: 0.5, flare: 0.03, hi: 10, contrast: 1.12, sat: 0.9, split: 1.0, fade: 0.25, grain: 0.035 }],
+  // モノクロ。粒と滲みで質感だけを残す
+  ['質量',       { blur: 1.0, cat: 0.8, ast: 0.7, sa: -0.3, fc: 0.1, vig: 1.8, glow: 0.35, soft: 0.5, flare: 0.04, hi: 10, contrast: 1.18, sat: 0.0, fade: 0.3, tint: [1.03, 1.0, 0.95], grain: 0.06 }],
+  // 褪せた記録。黒が浮き、色がずれ、周辺が崩れる
+  ['残像',       { blur: 0.9, cat: 0.6, ast: 1.1, sa: 0.2, loca: 0.03, latca: 0.004, fc: 0.15, vig: 1.2, glow: 0.3, soft: 0.6, hal: 0.7, flare: 0.08, hi: 8, contrast: 0.92, sat: 0.68, split: 0.5, fade: 0.9, tint: [0.98, 1.02, 0.95], grain: 0.07 }],
+  ['泡',         { blur: 1.2, cat: 0.35, ast: 0.3, sa: 0.9, loca: 0.01, latca: 0.001, vig: 0.9, glow: 0.12, soft: 0.2, hal: 0.3, hi: 12, contrast: 1.05, split: 0.5, fade: 0.15, grain: 0.02 }],
+  ['滲',         { blur: 0.8, cat: 0.3, ast: 0.4, sa: -0.6, loca: 0.008, vig: 0.8, glow: 0.6, soft: 0.9, hal: 0.6, flare: 0.05, hi: 9, contrast: 0.98, sat: 0.92, split: 0.6, fade: 0.3, grain: 0.025 }],
   ['素通し',     { blur: 0.8 }],
 ];
 function applyPreset(i) {
@@ -269,6 +275,7 @@ precision highp float; precision highp sampler2D;
 ${linear ? '#define PRE_LINEAR' : ''}
 uniform sampler2D uTex; uniform vec2 uRes;
 uniform float uFocus, uBlurK, uMaxR, uCat, uSA, uLoCA, uFC, uVig, uGlow, uFlare, uContrast, uSeed, uBlades, uBladeAmt, uHasDepth, uDZ;
+uniform float uAst, uSoft, uHal, uSat, uSplit, uFade;
 uniform vec3 uTint; uniform int uTaps, uView;
 ${GLSL_LIN}
 in vec2 vUV; out vec4 o;
@@ -284,24 +291,28 @@ vec3 dfc(vec3 x){ return sign(x) * max(abs(x) - uDZ, 0.0); }
 float dfc1(float x){ return max(abs(x) - uDZ, 0.0); }
 
 // 1タップ分の重み(RGB別)。sc: 符号付きボケ径[px](+前ボケ / -後ボケ)
-vec3 tapW(vec2 off, float r, float poly, vec3 sc, vec2 pc, float tapArea, float lim){
+// rh: 像の中心から外へ向かう単位ベクトル / sq: 放射方向のつぶれ率 / astPx: 接線方向へ足すボケ[px]
+// 非点収差・像面湾曲の近似: 周辺ほど点像が「中心を回る向き」に伸びる。ピントの合った所も周辺では流れる
+vec3 tapW(vec2 off, float poly, vec3 sc, vec2 pc, float tapArea, float lim, vec2 rh, float sq, float astPx){
   vec3 ac = min(clamp(abs(sc), 0.5, uMaxR), lim);
   vec3 sg = sign(sc);
-  vec3 rr = ac * poly;
-  vec3 w = clamp(rr - r + 0.5, 0.0, 1.0);                       // 絞り形状(円 or 多角形)
+  float orad = dot(off, rh); vec2 ov = off - rh*orad; float ot2 = dot(ov, ov);
+  vec3 aR = max(ac*sq, vec3(0.5)), aT = ac + astPx;
+  vec3 rn = sqrt(orad*orad/(aR*aR) + ot2/(aT*aT));              // 楕円で正規化した半径
+  vec3 w = clamp((poly - rn)*min(aR, aT) + 0.5, 0.0, 1.0);       // 絞り形状(円 or 多角形)
   if (uCat > 0.001) {                                           // 口径食: ずれた第2の円との共通部分 → レモン形
-    w.r *= clamp(ac.r - length(off + pc*sg.r*ac.r) + 0.5, 0.0, 1.0);
-    w.g *= clamp(ac.g - length(off + pc*sg.g*ac.g) + 0.5, 0.0, 1.0);
-    w.b *= clamp(ac.b - length(off + pc*sg.b*ac.b) + 0.5, 0.0, 1.0);
+    w.r *= clamp(aT.r - length(off + pc*sg.r*aT.r) + 0.5, 0.0, 1.0);
+    w.g *= clamp(aT.g - length(off + pc*sg.g*aT.g) + 0.5, 0.0, 1.0);
+    w.b *= clamp(aT.b - length(off + pc*sg.b*aT.b) + 0.5, 0.0, 1.0);
   }
   if (abs(uSA) > 0.001) {                                       // 球面収差: 点像内の明るさ分布(縁が明るい / 芯が明るい)
-    vec3 rn = vec3(r) / rr; vec3 r2 = rn*rn;
+    vec3 q0 = rn/poly; vec3 r2 = q0*q0;
     vec3 k = -uSA * sg;
     vec3 ring = 0.45 + 2.2*r2*r2*r2;
     vec3 q = max(1.0 - 0.8*r2, 0.0); vec3 soft = 2.4*q*q;
     w *= mix(vec3(1.0), ring, clamp(k, 0.0, 1.0)) * mix(vec3(1.0), soft, clamp(-k, 0.0, 1.0));
   }
-  return w * min(vec3(1.0), tapArea / (PI*ac*ac));              // 点像の面積で明るさを割る(エネルギー保存)
+  return w * min(vec3(1.0), tapArea / (PI*aR*aT));              // 点像の面積で明るさを割る(エネルギー保存)
 }
 
 void main(){
@@ -325,7 +336,12 @@ void main(){
     float dn = textureLod(uTex, vUV + vec2(cos(a), sin(a))*uMaxR*0.6/uRes, lod).a;
     rp = max(rp, dfc1(dn - focus)*uBlurK + caPx);
   }
-  rp = clamp(rp*1.3*uHasDepth + 1.0, 1.5, uMaxR);
+  vec2 pp = (vUV - 0.5) * uRes; float pl = length(pp);
+  vec2 rh = pl > 1.0 ? pp/pl : vec2(0.0);
+  float fr3 = fr2 * sqrt(fr2);                                            // 画面の端に近づくほど急に強くなる
+  float astPx = uAst * fr3 * uMaxR * 0.26 * min(pl, 1.0);
+  float sq = 1.0 - 0.45 * clamp(uAst * fr3, 0.0, 1.0);
+  rp = clamp(max(rp*1.3*uHasDepth, astPx*1.15) + 1.0, 1.5, uMaxR*1.3);
 
   float nT = float(uTaps);
   float tapArea = PI*rp*rp/nT;
@@ -337,7 +353,7 @@ void main(){
 
   // タップ間隔より小さい光源を取りこぼさないよう、間隔に見合ったミップで読む(合焦部は lod 0 のまま)
   float lodT = clamp(0.5*log2(tapArea) - 1.0, 0.0, 3.0);
-  vec3 w0 = tapW(vec2(0.0), 0.0, 1.0, sc0, pc, tapArea, uMaxR);       // 中心 = 0番目の区画
+  vec3 w0 = tapW(vec2(0.0), 1.0, sc0, pc, tapArea, uMaxR, rh, sq, astPx);       // 中心 = 0番目の区画
   float lodC = min(lodT, log2(max(abs(sc0.g), 1.0)));                 // 中心も自分のボケ径に見合ったミップで読む
   vec3 acc = DEC(textureLod(uTex, vUV, lodC).rgb) * w0, wa = w0;
   for (int i = 1; i < uTaps; i++) {
@@ -350,20 +366,38 @@ void main(){
     float lim = mix(uMaxR, lim0, smoothstep(0.0, 0.03, c0.a - s.a));
     float poly = 1.0;
     if (uBladeAmt > 0.0) { float a = mod(th + 0.3, seg) - seg*0.5; poly = mix(1.0, cos(seg*0.5)/cos(a), uBladeAmt); }
-    vec3 w = tapW(off, r, poly, sc, pc, tapArea, lim);
+    vec3 w = tapW(off, poly, sc, pc, tapArea, lim, rh, sq, astPx);
     acc += DEC(s.rgb) * w; wa += w;
   }
   vec3 col = acc / max(wa, vec3(1e-5));
 
+  // 以下の滲みは「ピントの合った光」から出す。ボケた光源の位置に芯が残らないよう、ミップごとに合焦度で重み付けする
+  #define FOCW(v) (1.0 - smoothstep(0.0, 0.3*uMaxR, dfc1((v).a - focus)*uBlurK*uHasDepth))
+  vec4 m2 = textureLod(uTex, vUV, 2.2), m3 = textureLod(uTex, vUV, 3.6), m5 = textureLod(uTex, vUV, 5.5);
+  vec3 g2 = DEC(m2.rgb), g3 = DEC(m3.rgb), g5 = DEC(m5.rgb);
+  float f2 = FOCW(m2), f3 = FOCW(m3), f5 = FOCW(m5);
   if (uGlow > 0.0) {                                                      // ハロ: 明るい所から広がる裾
-    vec3 g = (DEC(textureLod(uTex, vUV, 2.5).rgb) + DEC(textureLod(uTex, vUV, 4.5).rgb) + DEC(textureLod(uTex, vUV, 6.5).rgb)) / 3.0;
+    vec3 g = (g2*f2 + g3*f3 + g5*f5) / 3.0;
     col = mix(col, max(col, g), uGlow*0.5);
+  }
+  if (uSoft > 0.0) {                                                      // 開放の甘さ: 芯は残して薄いベールを重ねる
+    float fw = 0.5*(f2 + f3);
+    col = mix(col, 0.5*(g2 + g3), uSoft*0.35*fw);
+  }
+  if (uHal > 0.0) {                                                       // ハレーション: 強い光のまわりに赤橙のにじみ
+    vec3 hsrc = 0.5*(g3*f3 + g5*mix(0.35, 1.0, f5));
+    float hl = max(max(hsrc.r, max(hsrc.g, hsrc.b)) - 1.25, 0.0);        // 白飛び級の光だけ(明るい肌などは対象外)
+    col += uHal * 0.7 * hl * vec3(1.0, 0.30, 0.10);
   }
   col = unlin(col);                                                       // 持ち上げた明るさを元に戻す
   if (uFlare > 0.0) col = mix(col, unlin(DEC(textureLod(uTex, vec2(0.5), 20.0).rgb)), uFlare);   // ベーリンググレア(全体の平均光で薄く霞む)
   float vg = 1.0 / (1.0 + uVig*0.6*fr2); col *= vg*vg;                            // 周辺減光
   vec3 g = sqrt(clamp(col, 0.0, 1.0));
   g = (g - 0.5)*uContrast + 0.5;
+  float L = dot(g, vec3(0.299, 0.587, 0.114));
+  g = mix(vec3(L), g, uSat);                                              // 彩度
+  g += uSplit * mix(vec3(-0.022, 0.006, 0.034), vec3(0.034, 0.010, -0.030), smoothstep(0.12, 0.88, L));   // 暗部を青緑へ、明部を琥珀へ
+  g = g*(1.0 - 0.10*uFade) + 0.10*uFade*vec3(0.80, 0.86, 1.0);            // 黒を少し浮かせる
   g *= uTint;
   o = vec4(g, 1.0);
 }`;
@@ -371,13 +405,15 @@ void main(){
 // --- 3) 表示: 積算結果を出力し、粒状を乗せる ---
 const FS_OUT = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform sampler2D uTex; uniform float uGrain, uSeed;
+uniform sampler2D uTex; uniform float uGrain, uSeed, uGS;
 in vec2 vUV; out vec4 o;
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main(){
   vec3 g = texture(uTex, vUV).rgb;
-  float n = hash(gl_FragCoord.xy + uSeed*17.0) + hash(gl_FragCoord.yx + uSeed*5.0 + 3.0) - 1.0;
-  o = vec4(g + n*uGrain, 1.0);
+  vec2 gp = floor(gl_FragCoord.xy / uGS);
+  float n = hash(gp + uSeed*17.0) + hash(gp.yx + uSeed*5.0 + 3.0) - 1.0;
+  float L = dot(g, vec3(0.299, 0.587, 0.114));
+  o = vec4(g + n*uGrain*(0.45 + 0.9*(1.0 - L)), 1.0);                     // 暗部ほど粒が目立つ
 }`;
 
 function compile(type, src) {
@@ -471,6 +507,7 @@ function bokehPass(w, h, taps, pass, strips = 1) {
   gl.uniform1f(u.uCat, P.cat); gl.uniform1f(u.uSA, P.sa); gl.uniform1f(u.uLoCA, P.loca); gl.uniform1f(u.uFC, P.fc);
   gl.uniform1f(u.uVig, P.vig); gl.uniform1f(u.uGlow, P.glow); gl.uniform1f(u.uFlare, P.flare); gl.uniform1f(u.uHi, P.hi);
   gl.uniform1f(u.uContrast, P.contrast); gl.uniform3fv(u.uTint, P.tint);
+  gl.uniform1f(u.uAst, P.ast); gl.uniform1f(u.uSoft, P.soft); gl.uniform1f(u.uHal, P.hal); gl.uniform1f(u.uSat, P.sat); gl.uniform1f(u.uSplit, P.split); gl.uniform1f(u.uFade, P.fade);
   gl.uniform1f(u.uSeed, pass * 7.31 + (S.mode === 'live' ? (S.frameNo % 16) * 3.17 : 1.0));
   gl.uniform1f(u.uBlades, P.blades); gl.uniform1f(u.uBladeAmt, P.bladeAmt);
   gl.uniform1f(u.uHasDepth, S.depth ? 1 : 0); gl.uniform1i(u.uTaps, taps); gl.uniform1i(u.uView, S.view);
@@ -493,7 +530,7 @@ function present(fbo, w, h) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, w, h); gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST);
   gl.useProgram(progOut.p);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texAcc);
-  gl.uniform1i(u.uTex, 0); gl.uniform1f(u.uGrain, S.view === 0 ? S.P.grain : 0); gl.uniform1f(u.uSeed, S.mode === 'live' ? S.frameNo % 16 : 1.0);
+  gl.uniform1i(u.uTex, 0); gl.uniform1f(u.uGrain, S.view === 0 ? S.P.grain : 0); gl.uniform1f(u.uSeed, S.mode === 'live' ? S.frameNo % 16 : 1.0); gl.uniform1f(u.uGS, Math.max(1, Math.max(w, h) / 1100));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
