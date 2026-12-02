@@ -96,7 +96,7 @@
 //   映像 → 単眼深度推定(Depth Anything V2 Small / ONNX Runtime Web)
 //        → 深度依存の点像(PSF)を散布的ギャザーで合成 (WebGL2)
 // ============================================================
-const VERSION = 'v0.1';
+const VERSION = 'v0.2';
 const Q = new URLSearchParams(location.search);
 const ORT_VER = '1.31.1';
 const CFG = {
@@ -155,11 +155,11 @@ const SLIDERS = [
 const BASE = { blur: 0.8, cat: 0, sa: 0, loca: 0, latca: 0, fc: 0, vig: 0.2, glow: 0, flare: 0, hi: 6,
                contrast: 1.0, tint: [1, 1, 1], grain: 0, blades: 0, bladeAmt: 0 };
 const PRESETS = [
-  ['ぐるぐる',   { blur: 0.85, cat: 1.0, sa: 0.25, loca: 0.012, latca: 0.0015, fc: 0.08, vig: 1.0, glow: 0.15, flare: 0.06, hi: 8, contrast: 0.95, tint: [1.03, 1.0, 0.94], grain: 0.03 }],
-  ['バブル',     { blur: 0.9, cat: 0.35, sa: 0.9, loca: 0.008, latca: 0.001, vig: 0.6, glow: 0.10, flare: 0.05, hi: 10, contrast: 0.97, tint: [1.02, 1.0, 0.96], grain: 0.02 }],
-  ['ソフト',     { blur: 0.7, cat: 0.2, sa: -0.6, loca: 0.006, vig: 0.5, glow: 0.7, flare: 0.12, hi: 8, contrast: 0.9, tint: [1.02, 1.0, 0.97], grain: 0.02 }],
-  ['大口径開放', { blur: 1.3, cat: 0.7, sa: -0.25, loca: 0.03, latca: 0.002, fc: 0.05, vig: 1.4, glow: 0.3, flare: 0.08, hi: 9, contrast: 0.96, tint: [1.0, 1.0, 1.0], grain: 0.02 }],
-  ['絞り6枚',    { blur: 0.6, cat: 0.25, sa: 0.15, loca: 0.004, vig: 0.4, glow: 0.05, flare: 0.03, hi: 9, blades: 6, bladeAmt: 1, grain: 0.015 }],
+  ['ぐるぐる',   { blur: 0.85, cat: 1.0, sa: 0.25, loca: 0.012, latca: 0.0015, fc: 0.08, vig: 1.0, glow: 0.08, flare: 0.02, hi: 8, contrast: 1.0, tint: [1.02, 1.0, 0.97], grain: 0.012 }],
+  ['バブル',     { blur: 0.9, cat: 0.35, sa: 0.9, loca: 0.008, latca: 0.001, vig: 0.6, glow: 0.05, flare: 0.015, hi: 10, contrast: 1.0, tint: [1.01, 1.0, 0.98], grain: 0.01 }],
+  ['ソフト',     { blur: 0.7, cat: 0.2, sa: -0.6, loca: 0.006, vig: 0.5, glow: 0.5, flare: 0.05, hi: 8, contrast: 0.95, tint: [1.02, 1.0, 0.98], grain: 0.01 }],
+  ['大口径開放', { blur: 1.3, cat: 0.7, sa: -0.25, loca: 0.03, latca: 0.002, fc: 0.05, vig: 1.4, glow: 0.15, flare: 0.03, hi: 9, contrast: 1.0, tint: [1.0, 1.0, 1.0], grain: 0.01 }],
+  ['絞り6枚',    { blur: 0.6, cat: 0.25, sa: 0.15, loca: 0.004, vig: 0.4, glow: 0.03, flare: 0.01, hi: 9, blades: 6, bladeAmt: 1, grain: 0.008 }],
   ['素通し',     { blur: 0.8 }],
 ];
 function applyPreset(i) {
@@ -208,9 +208,18 @@ out vec2 vUV;
 void main(){ vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); vUV = p; gl_Position = vec4(p*2.0-1.0, 0.0, 1.0); }`;
 
 // 共通: sRGB近似(γ2)の線形化 + ハイライト伸長(飽和した光源を玉ボケとして立たせる)
+// 白飛び寸前の画素だけを強く持ち上げ(玉ボケ用)、合成後に正確に逆変換する。
+// 合焦部は持ち上げ→戻しで元の明るさに戻る(v0.1 は戻していなかったため明るい肌が白飛びした)
 const GLSL_LIN = `
 uniform float uHi;
-vec3 lin(vec3 c){ c *= c; float m = max(c.r, max(c.g, c.b)); float k = smoothstep(0.5, 1.0, m); return c * (1.0 + uHi*k*k*k); }`;
+const float HP = 12.0;
+vec3 lin(vec3 c){ c *= c; float m = max(c.r, max(c.g, c.b)); return c * (1.0 + uHi*pow(m, HP)); }
+vec3 unlin(vec3 e){
+  float me = max(e.r, max(e.g, e.b)); if (me <= 1e-6) return max(e, 0.0);
+  float m = min(me, 1.0);
+  for (int i = 0; i < 6; i++) { float mp = pow(m, HP); m = clamp(m - (m*(1.0 + uHi*mp) - me) / (1.0 + uHi*(HP + 1.0)*mp), 0.0, 1.0); }
+  return max(e, 0.0) * (m / me);
+}`;
 
 // --- 1) プリパス: 色(倍率色収差つき) + 深度(色エッジに沿わせて拡大) を1枚にまとめる ---
 const FS_PRE = (linear) => `#version 300 es
@@ -346,13 +355,13 @@ void main(){
   }
   vec3 col = acc / max(wa, vec3(1e-5));
 
-  if (uGlow > 0.0) {                                                      // ハロ: 芯 + 広い裾
+  if (uGlow > 0.0) {                                                      // ハロ: 明るい所から広がる裾
     vec3 g = (DEC(textureLod(uTex, vUV, 2.5).rgb) + DEC(textureLod(uTex, vUV, 4.5).rgb) + DEC(textureLod(uTex, vUV, 6.5).rgb)) / 3.0;
-    col = mix(col, g, uGlow*0.6);
+    col = mix(col, max(col, g), uGlow*0.5);
   }
-  if (uFlare > 0.0) col += uFlare * DEC(textureLod(uTex, vec2(0.5), 20.0).rgb);   // ベーリンググレア
+  col = unlin(col);                                                       // 持ち上げた明るさを元に戻す
+  if (uFlare > 0.0) col = mix(col, unlin(DEC(textureLod(uTex, vec2(0.5), 20.0).rgb)), uFlare);   // ベーリンググレア(全体の平均光で薄く霞む)
   float vg = 1.0 / (1.0 + uVig*0.6*fr2); col *= vg*vg;                            // 周辺減光
-  col = mix(col, 0.8 + 0.2*tanh((col - 0.8)/0.2), step(0.8, col));                // 白飛びの肩
   vec3 g = sqrt(clamp(col, 0.0, 1.0));
   g = (g - 0.5)*uContrast + 0.5;
   g *= uTint;
